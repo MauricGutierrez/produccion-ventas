@@ -944,7 +944,7 @@ async function sincronizar(interactivo){
     else if(!meta.dirty){ aplicarDatos(await bajar(f.id)); meta.base=rv; meta.dirty=false; await idb.set('data',pickData()); toast('Datos actualizados desde Drive'); }
     else { syncState='conflicto'; syncing=false; renderTop(); resolverConflicto(f,rv); return; }
     meta.lastSync=Date.now(); syncState='ok';
-  }catch(e){ syncState=e.auth?'nolog':'err'; if(interactivo) toast(e.message||'No se pudo sincronizar'); }
+  }catch(e){ syncState=e.auth?'nolog':'err'; if(interactivo) toast(e.message||'No se pudo sincronizar'); else if(e.auth) setTimeout(()=>avisoSync(meta.dirty?'cambios':'inicio'),300); }
   finally{ if(syncState!=='conflicto'){ syncing=false; await saveMeta(); render(); } }
 }
 function resolverConflicto(f,rv){
@@ -959,7 +959,32 @@ function resolverConflicto(f,rv){
     $('#cfLocal').onclick=()=>fin(async()=>{ await subir(null,`conflicto-drive-${Date.now()}.json`,await bajar(f.id),{tipo:'conflicto'}); meta.base=rv; await subirLocal(f,rv); });
   });
 }
-function programarSync(){ clearTimeout(syncTimer); syncTimer=setTimeout(()=>{ if(tokenGuardado() && navigator.onLine) sincronizar(false); else { syncState=CFG.googleClientId?(navigator.onLine?'nolog':'offline'):'off'; renderTop(); } },3000); }
+function programarSync(){ clearTimeout(syncTimer); syncTimer=setTimeout(()=>{ if(tokenGuardado() && navigator.onLine) sincronizar(false); else { syncState=CFG.googleClientId?(navigator.onLine?'nolog':'offline'):'off'; renderTop(); if(navigator.onLine) avisoSync('cambios'); } },3000); }
+
+/* ---------- aviso para sincronizar ---------- */
+const ultimoAviso={}; let avisoPend=null;
+const TEXTO_AVISO={
+  inicio:['Sincronizá antes de empezar','Así tenés todo lo que cargaste en el otro dispositivo (la PC o el celular).'],
+  cambios:['Tus cambios no se subieron','Lo que cargaste todavía no está guardado en Drive. Si después usás el otro dispositivo, no lo vas a ver.']
+};
+function avisoSync(motivo){
+  if(!CFG.googleClientId || !navigator.onLine || syncing) return;
+  if(tokenGuardado()) return;
+  if($('#dlg').open){ avisoPend=motivo; return; }
+  if(Date.now()-(ultimoAviso[motivo]||0) < (motivo==='cambios'?120000:30000)) return;
+  ultimoAviso[motivo]=Date.now(); avisoPend=null;
+  const [t,d]=TEXTO_AVISO[motivo]||TEXTO_AVISO.inicio;
+  openDlg(t, `<div style="text-align:center;display:grid;gap:14px;padding:6px 0">
+      <div style="font-size:2.6rem;line-height:1" aria-hidden="true">🔄</div>
+      <p style="margin:0;font-size:1.05rem">${esc(d)}</p>
+      <button class="btn pri" id="avSync" style="min-height:56px;font-size:1.15rem">Sincronizar ahora</button>
+      <button class="btn" id="avNo">Ahora no</button></div>`, null, null, ()=>{
+    $('#dlg .dlg-f')?.remove();
+    $('#avSync').onclick=()=>{ $('#dlg').close(); sincronizar(true); };
+    $('#avNo').onclick=()=>$('#dlg').close();
+  });
+}
+document.addEventListener('close',e=>{ if(e.target.id==='dlg' && avisoPend) setTimeout(()=>avisoSync(avisoPend),400); },true);
 function estadoSync(){
   if(!CFG.googleClientId) return ['muted','Solo en este dispositivo'];
   if(syncState==='busy') return ['muted','Sincronizando…'];
@@ -976,9 +1001,9 @@ function topHTML(){
 }
 function bindTop(){ const s=$('#sync'); if(s) s.onclick=()=>sincronizar(true); const t=$('#thm'); if(t) t.onclick=toggleTema; }
 function renderTop(){ const tb=$('#topbar'); if(tb){ tb.innerHTML=topHTML(); bindTop(); } }
-window.addEventListener('online',()=>{ renderTop(); programarSync(); });
+window.addEventListener('online',()=>{ renderTop(); if(tokenGuardado()) programarSync(); else avisoSync(meta.dirty?'cambios':'inicio'); });
 window.addEventListener('offline',renderTop);
-document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && tokenGuardado() && navigator.onLine && !syncing) sincronizar(false); });
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState!=='visible' || !navigator.onLine || syncing) return; if(tokenGuardado()) sincronizar(false); else if(meta.dirty || Date.now()-(meta.lastSync||0)>10*60000) avisoSync(meta.dirty?'cambios':'inicio'); });
 
 /* ---------- sección Datos ---------- */
 function vDatos(){
@@ -1041,7 +1066,7 @@ function etiquetarTablas(root){
     navigator.storage?.persist?.().catch(()=>{});
   }catch(e){ dbNote='No se pudo abrir el almacenamiento del dispositivo: '+(e?.message||e); }
   dbReady=true; render();
-  if(CFG.googleClientId && tokenGuardado() && navigator.onLine) sincronizar(false);
+  if(CFG.googleClientId){ cargarGIS().catch(()=>{}); if(navigator.onLine){ if(tokenGuardado()) sincronizar(false); else setTimeout(()=>avisoSync(meta.dirty?'cambios':'inicio'),600); } }
 })();
 if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
